@@ -606,6 +606,11 @@ body::before{content:'';position:fixed;inset:0;background-image:linear-gradient(
 .wp-pill{font-family:var(--mono);font-size:11px;letter-spacing:.08em;padding:6px 14px;border-radius:2px;cursor:pointer;border:1px solid #D0C8BE;background:transparent;color:#8C8476;transition:all .15s;text-transform:uppercase}
 .wp-pill:hover{color:#3D3830;border-color:#3D3830}
 .wp-pill.active{background:var(--dark);color:#FFD000;border-color:var(--dark)}
+.mine-toggle{font-family:var(--mono);font-size:11px;letter-spacing:.08em;padding:6px 14px;border-radius:2px;cursor:pointer;border:1px solid #D0C8BE;background:transparent;color:#8C8476;transition:all .15s;text-transform:uppercase}
+.mine-toggle:hover{color:#3D3830;border-color:#3D3830}
+.mine-toggle.on{background:var(--pink);color:#fff;border-color:var(--pink)}
+.wd-title-who{font-family:var(--mono);font-size:11px;color:#8C8476;margin-left:8px;text-transform:uppercase;letter-spacing:.06em}
+.wd-hidden-note{font-family:var(--mono);font-size:11px;color:#8C8476;padding:8px 22px;letter-spacing:.04em}
 .wd-collapsed{display:flex;align-items:center;gap:10px;background:#fff;border:none;border-bottom:1px solid #E5DDD3;border-radius:2px;padding:10px 22px;margin-bottom:8px;cursor:pointer;font-family:var(--display);font-size:13px;font-weight:700;color:#3D3830}
 .wd-collapsed.past{opacity:.6}
 .wd-collapsed:hover{background:#FAFAF8}
@@ -910,7 +915,8 @@ tr.q2-fold td{background:var(--bg);color:var(--tm);padding:9px 12px}
     <div id="team-people"></div>
   </div>
   <div class="tab" id="tab-week">
-    <div class="sec-hdr"><div class="sec-title">My Week</div></div>
+    <div class="sec-hdr"><div class="sec-title">My Week</div>
+      <button class="mine-toggle" id="mine-toggle" onclick="toggleMyTasksOnly()" title="Show only tasks that are yours or unassigned">My tasks</button></div>
     <div class="week-focus">
       <div class="week-focus-label">This week</div>
       <div class="week-focus-text" id="week-focus-text" contenteditable="true" spellcheck="false"
@@ -3379,6 +3385,11 @@ let weekExpandedIso = null;              // null = today expanded (default); 'no
 const WK_STATUS = { open:'Not started', in_progress:'In progress', done:'Done' };
 
 function renderWeek(){
+  const mineBtn = document.getElementById('mine-toggle');
+  if(mineBtn){
+    mineBtn.classList.toggle('on', myTasksOnly);
+    mineBtn.textContent = myTasksOnly ? 'My tasks ✓' : 'My tasks';
+  }
   const mon = weekMonday(weekOffset);
   const fmt = d => d.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
 
@@ -3410,7 +3421,9 @@ function renderWeek(){
     // Done tasks sink to the bottom (in completion order); open/in-progress
     // keep their added order. Renders are optimistic, so checking a task off
     // moves it down instantly.
-    const dayTasks = tasks.filter(t => t.scheduledFor === iso && t.status !== 'cancelled')
+    const dayAll = tasks.filter(t => t.scheduledFor === iso && t.status !== 'cancelled');
+    const hiddenTeam = myTasksOnly ? dayAll.filter(t => !isMyTask(t) && t.status !== 'done').length : 0;
+    const dayTasks = dayAll.filter(t => !myTasksOnly || isMyTask(t))
       .sort((a, b) => ((a.status === 'done') - (b.status === 'done'))
         || (a.status === 'done' ? new Date(a.completedAt || 0) - new Date(b.completedAt || 0) : 0));
     const done = dayTasks.filter(t => t.status === 'done').length;
@@ -3434,7 +3447,7 @@ function renderWeek(){
       const selCls = t.status === 'done' ? 's-done' : (t.status === 'in_progress' ? 's-progress' : '');
       return `<div class="wd-row ${t.status === 'done' ? 'done' : ''}">
         <span class="wd-bullet ${bulletCls}" onclick="setTaskStatus('${t.id}','${t.status==='done'?'open':'done'}')"></span>
-        <span class="wd-title-cell"><span class="wd-title">${escHtml(t.title)}${t.client ? `<span class="wd-title-client">${escHtml(t.client)}</span>` : ''}</span>${t.notes ? `<div class="wd-notes">${escHtml(t.notes)}</div>` : ''}</span>
+        <span class="wd-title-cell"><span class="wd-title">${escHtml(t.title)}${t.client ? `<span class="wd-title-client">${escHtml(t.client)}</span>` : ''}${!isMyTask(t) ? `<span class="wd-title-who">${escHtml((TEAM.find(m => m.id === t.assigneeId)?.name || 'Team').split(' ')[0])}</span>` : ''}</span>${t.notes ? `<div class="wd-notes">${escHtml(t.notes)}</div>` : ''}</span>
         <span class="wd-status-cell">
           <button class="wd-status ${selCls}" onclick="openWkStatus(event,'${t.id}')">${WK_STATUS[t.status] || 'Not started'} <span class="wd-caret">⌄</span></button>
           <span class="wd-menu" id="wkmenu-${t.id}">
@@ -3462,6 +3475,7 @@ function renderWeek(){
       </div>
       <div class="wd-thead"><span></span><span class="th">Task</span><span class="th">Status</span><span></span></div>
       ${rows || '<div class="wd-empty">No tasks yet.</div>'}
+      ${hiddenTeam ? `<div class="wd-hidden-note">${hiddenTeam} team task${hiddenTeam > 1 ? 's' : ''} hidden · see the Team tab</div>` : ''}
       ${stats}
       <div class="wd-add">
         <input class="wd-add-task" id="wk-t-${iso}" placeholder="Add task…"
@@ -3866,6 +3880,19 @@ async function sweepInbox(){
 }
 
 let weekOffset = 0; // 0 = this week
+
+// "My tasks" filter (Sarosh, 2026-12-28): My Week shows only tasks assigned to
+// you or left unassigned, so the team's dated tasks don't crowd your days.
+// On by default; the choice is remembered on this device. The Team tab and
+// the team checks still see every task.
+const MY_TASKS_KEY = 'flushit-my-tasks-only';
+let myTasksOnly = localStorage.getItem(MY_TASKS_KEY) !== 'off';
+const isMyTask = t => !t.assigneeId || (currentUser && t.assigneeId === currentUser.id);
+function toggleMyTasksOnly(){
+  myTasksOnly = !myTasksOnly;
+  localStorage.setItem(MY_TASKS_KEY, myTasksOnly ? 'on' : 'off');
+  renderWeek();
+}
 
 function weekMonday(offset){
   const d = new Date(); const dow = d.getDay();
